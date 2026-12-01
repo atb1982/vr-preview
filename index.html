@@ -75,6 +75,9 @@
   <label>Eye height in browser view (m)</label>
   <div class="row"><input id="eyeR" type="range" min="1.0" max="1.9" step="0.01" value="1.6"><span id="eyeV" style="width:38px;text-align:right">1.60</span></div>
 
+  <label>Transition: fade to black (seconds, 0 = cut)</label>
+  <div class="row"><input id="fadeDur" type="number" min="0" max="5" step="0.1" value="1.5"></div>
+
   <label style="display:flex;gap:6px;align-items:center"><input id="chairs" type="checkbox" checked> Show chairs</label>
 
   <div class="info" id="info"></div>
@@ -138,10 +141,10 @@ out vec2 vUV; out vec3 vCol; out vec3 vW;
 void main(){ vUV=aUV; vCol=aCol; vec4 w=uM*vec4(aPos,1.0); vW=w.xyz; gl_Position=uP*uV*w; }`));
 gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `#version 300 es
 precision highp float; in vec2 vUV; in vec3 vCol; in vec3 vW;
-uniform sampler2D uT; uniform vec4 uC; uniform int uMode; uniform vec3 uGlow; uniform float uR, uAmb;
+uniform sampler2D uT; uniform vec4 uC; uniform int uMode; uniform vec3 uGlow; uniform float uR, uAmb, uFade;
 out vec4 o;
 void main(){
-  if (uMode==1) { o = texture(uT,vUV); }                       // projected image
+  if (uMode==1) { o = vec4(texture(uT,vUV).rgb*uFade, 1.0); }                       // projected image
   else if (uMode==2) {                                         // lit props, brighter toward the screen
     float d = clamp(length(vW.xz)/uR, 0.0, 1.0);
     o = vec4(vCol*(uAmb*(0.8+0.45*d))*mix(vec3(1.0), uGlow*1.6+0.2, 0.35), 1.0); }
@@ -155,7 +158,7 @@ void main(){
 gl.bindAttribLocation(prog,0,'aPos'); gl.bindAttribLocation(prog,1,'aUV'); gl.bindAttribLocation(prog,2,'aCol');
 gl.linkProgram(prog);
 if(!gl.getProgramParameter(prog,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-const U = {}; for (const n of ['uP','uV','uM','uT','uC','uMode','uGlow','uR','uAmb']) U[n]=gl.getUniformLocation(prog,n);
+const U = {}; for (const n of ['uP','uV','uM','uT','uC','uMode','uGlow','uR','uAmb','uFade']) U[n]=gl.getUniformLocation(prog,n);
 
 // stride-5 meshes (pos, uv)
 function mesh(verts, idx, mode){
@@ -375,22 +378,41 @@ S.slides.push({ name: 'Test pattern (15,360 × 1080)', src: makeTestPattern() })
 const $ = id => document.getElementById(id);
 const loadingEl = $('loading');
 let loadToken = 0;
-async function showSlide(i){
+// Fade to black between slides: the image fades out over half the duration, the next slide
+// is swapped in while the screen is black (waiting there if it is still downloading), then fades in.
+const Fade = { level: 1, state: 'idle', pending: null, duration: 1.5 };
+function tickFade(dt){
+  const half = Fade.duration/2;
+  if (Fade.state === 'out'){
+    Fade.level = half > 0 ? Math.max(0, Fade.level - dt/half) : 0;
+    if (Fade.level === 0 && Fade.pending && Fade.pending.ready){
+      if (Fade.pending.img) uploadImage(Fade.pending.img);
+      Fade.pending = null; Fade.state = 'in';
+    }
+  } else if (Fade.state === 'in'){
+    Fade.level = half > 0 ? Math.min(1, Fade.level + dt/half) : 1;
+    if (Fade.level === 1) Fade.state = 'idle';
+  }
+}
+let firstShow = true;
+function showSlide(i){
   if (!S.slides.length) return;
   S.idx = (i + S.slides.length) % S.slides.length;
   const sl = S.slides[S.idx];
   $('slideName').textContent = `${S.idx+1}/${S.slides.length} · ${sl.name}`;
-  const tok = ++loadToken;
   // warm the browser cache with the next slide so stepping through a long deck feels instant
   const nx = S.slides[(S.idx+1) % S.slides.length];
   if (nx && typeof nx.src === 'string') { const pre = new Image(); pre.src = nx.src; }
-  if (sl.src instanceof HTMLCanvasElement){ uploadImage(sl.src); return; }
+  const job = { ready: false, img: null };
+  Fade.pending = job;
+  if (firstShow){ firstShow = false; Fade.level = 0; Fade.state = 'out'; }   // first slide just fades in
+  else Fade.state = 'out';
+  if (sl.src instanceof HTMLCanvasElement){ job.img = sl.src; job.ready = true; return; }
   loadingEl.style.display='block';
-  try {
-    const img = new Image(); img.src = sl.src; await img.decode();
-    if (tok === loadToken) uploadImage(img);
-  } catch(e){ $('info').innerHTML = `<span class="warn">Couldn't read ${sl.name}.</span>`; }
-  loadingEl.style.display='none';
+  const img = new Image(); img.src = sl.src;
+  img.decode().then(() => { job.img = img; })
+    .catch(() => { $('info').innerHTML = `<span class="warn">Couldn't read ${sl.name}.</span>`; })
+    .finally(() => { job.ready = true; if (Fade.pending === job || !Fade.pending) loadingEl.style.display='none'; });
 }
 function addFiles(files){
   const imgs = [...files].filter(f=>f.type.startsWith('image/'))
@@ -427,6 +449,7 @@ function bindPair(rangeId, numId, key){
 bindPair('bottomR','bottom','bottom');
 $('diam').oninput = e => { const v=+e.target.value; if (v>=2){ S.diameter=v; buildRoom(); updateInfo(); } };
 $('chairs').onchange = e => { S.chairs = e.target.checked; };
+$('fadeDur').oninput = e => { const v=+e.target.value; if (v>=0 && v<=10) Fade.duration=v; };
 $('heightAuto').onchange = e => { S.heightAuto=e.target.checked; $('height').disabled=S.heightAuto; if(!S.heightAuto) S.heightManual=+$('height').value; updateInfo(); };
 $('height').oninput = e => { S.heightManual=+e.target.value; updateInfo(); };
 $('rotR').oninput = e => { S.rot=+e.target.value; $('rotV').textContent=S.rot+'°'; };
@@ -440,7 +463,8 @@ function drawScene(P, V){
   gl.clearColor(0.01,0.01,0.012,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.useProgram(prog);
   gl.uniformMatrix4fv(U.uP,false,P); gl.uniformMatrix4fv(U.uV,false,V);
-  const r=S.diameter/2, h=screenH(), g=S.glow, lum=0.3*g[0]+0.59*g[1]+0.11*g[2];
+  const r=S.diameter/2, h=screenH(), fd=Fade.level, g=S.glow.map(c=>c*fd), lum=0.3*g[0]+0.59*g[1]+0.11*g[2];
+  gl.uniform1f(U.uFade, fd);
   gl.uniform3f(U.uGlow,g[0],g[1],g[2]); gl.uniform1f(U.uR,r); gl.uniform1f(U.uAmb,0.35+0.9*lum);
   const draw=(m)=>{ gl.bindVertexArray(m.vao); m.type ? gl.drawElements(m.mode,m.count,m.type,0) : gl.drawArrays(m.mode,0,m.count); };
   gl.activeTexture(gl.TEXTURE0); gl.uniform1i(U.uT,0);
@@ -492,6 +516,7 @@ let last=performance.now();
 function frame(t){
   if (S.inXR) return;
   const dt=Math.min(0.05,(t-last)/1000); last=t;
+  tickFade(dt);
   resize();
   // walking: camera faces -Z rotated by yaw (positive yaw = turned right)
   const sp=1.6*dt, fx=Math.sin(S.cam.yaw), fz=-Math.cos(S.cam.yaw);
@@ -537,6 +562,7 @@ vrBtn.onclick = async () => {
 function xrFrame(t, fr){
   const session=fr.session; session.requestAnimationFrame(xrFrame);
   const dt=Math.min(0.05,(t-lastXR)/1000); lastXR=t;
+  tickFade(dt);
   const ref = baseRef.getOffsetReferenceSpace(new XRRigidTransform({x:-xrPos.x, y:0, z:-xrPos.z}));
   const pose = fr.getViewerPose(ref); if(!pose) return;
   // thumbstick glide (relative to head direction) + click to recenter
