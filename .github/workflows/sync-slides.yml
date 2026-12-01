@@ -39,7 +39,8 @@ jobs:
         run: |
           rm -rf slides && mkdir slides
           pdftoppm -jpeg -jpegopt quality=88 -scale-to-x 15360 -scale-to-y 1080 /tmp/deck.pdf slides/slide
-          python3 -c "import json,os; f=sorted(x for x in os.listdir('slides') if x.endswith('.jpg')); json.dump(f, open('slides/slides.json','w'), indent=2); print(len(f), 'slides rendered')"
+          # Each entry gets ?v=<content hash> so browsers re-download a slide whenever it changes.
+          python3 -c "import json,os,hashlib; f=sorted(x for x in os.listdir('slides') if x.endswith('.jpg')); e=[x+'?v='+hashlib.md5(open('slides/'+x,'rb').read()).hexdigest()[:10] for x in f]; json.dump(e, open('slides/slides.json','w'), indent=2); print(len(f), 'slides rendered')"
 
       - name: Save the slides to the repository
         run: |

@@ -599,7 +599,7 @@ async function preloadSlides(){
     const names = (Array.isArray(list) ? list : list.slides || []).filter(n => typeof n === 'string');
     if (!names.length) return;
     const start = S.slides.length;
-    for (const n of names) S.slides.push({ name: n.split('/').pop(), src: base + n });
+    for (const n of names) S.slides.push({ name: n.split('?')[0].split('/').pop(), src: base + n });
     showSlide(start);
   } catch(e) { /* no preloaded slides here (e.g. opened as a single file) */ }
 }
